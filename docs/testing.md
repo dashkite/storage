@@ -1,13 +1,23 @@
 # Testing
 
-The `@dashkite/storage` package is tested using the `@dashkite/amen` testing framework alongside `@dashkite/assert` for assertions.
+The `@dashkite/storage` package is tested using `@dashkite/amen` and `@dashkite/assert` with zero mocks.
 
-The test suite validates the expected behavior of the Storage wrapper, ensuring proper serialization, retrieval, and existence checks. Additionally, it confirms that the environment fallback mechanisms function correctly when `localStorage` is either present or absent.
+## Coverage
 
-To execute the test suite, run the following command from the root of the repository:
+- `test/index.coffee`: Exercises `Storage`, `createMemoryStorage` (including `initial` seeding), `createWebStorage` (both null fallback and a Web Storage-compatible backing), defensive JSON cloning, `null`/`undefined` deletion, `remove`, `clear`, `keys`, and `TypeError` on non-JSON-serializable values.
+- `test/file.coffee`: Exercises `@dashkite/storage/file` against real temporary directories created via `fs.mkdtemp`:
+  - Path validation and uninitialized `FileStorage` guards.
+  - `0o700` directory and `0o600` file permissions via `fs.stat`, plus shared-root protection verifying `isSharedRoot` preserves `os.tmpdir()` permissions while still enforcing `0o600` on files written directly inside `os.tmpdir()`.
+  - Persistence across `flush()` and reopening fresh `openFileStorage` instances.
+  - Defensive clone isolation, serialized concurrent mutations, and `clear()` persistence.
+  - `reload()` draining pending writes and picking up external disk changes.
+  - Rejection of corrupt or non-object JSON, acceptance of whitespace-only files, and write-error propagation via `flush()`.
+
+## Running Tests and Linting
+
+From the repository root:
 
 ```bash
-npx genie test
+pnpm test
+npx genie lint
 ```
-
-If the `genie` command is unavailable, you may also utilize `pnpm run test` as a fallback.

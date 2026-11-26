@@ -2,67 +2,64 @@
 
 ## Storing and Retrieving Basic Preferences
 
-This guide explains how to store simple configuration values such as a developer's theme preference. 
-
-The Storage module provides a straightforward way to persist basic data strings across sessions. By relying on the module's interface, creators can set and retrieve configuration values without worrying about the underlying serialization mechanics.
-
 ```coffeescript
 import Storage from "@dashkite/storage"
 
-# save the theme preference
 Storage.set "theme", "dark"
-
-# retrieve the preference later
 currentTheme = Storage.get "theme"
 ```
 
-1. Identify the configuration key you wish to persist in the storage environment.
-2. Use the `Storage.set` method with the key and its corresponding string value. 
-3. Retrieve the value during a subsequent session using the `Storage.get` method with the identical key.
+1. Choose a key name and call `Storage.set` with a JSON-serializable value.
+2. Call `Storage.get` with the same key to retrieve the parsed value (`null` when absent).
 
-## Managing Complex Application State
+## Managing Complex Application State with Defensive Isolation
 
-This guide demonstrates how to persist nested JavaScript objects across page reloads.
-
-Because `localStorage` only natively supports string values, saving rich data typically requires manual processing. The Storage module automatically translates complex arrays and nested objects using internal serialization logic, enabling creators to preserve entire application states natively.
+`Storage.set` and `Storage.get` serialize and parse via JSON, ensuring mutating the original input or a returned object never corrupts stored state.
 
 ```coffeescript
-import Storage from "@dashkite/storage"
+import { createMemoryStorage } from "@dashkite/storage/memory"
 
-# fetch application state from an external provider
-state = 
-  favorites: [ 1, 2, 3 ]
-  lastLogin: "2023-10-27T10:00:00Z"
+store = createMemoryStorage()
+state = { favorites: [ 1, 2, 3 ], lastLogin: "2026-11-25T00:00:00Z" }
+store.set "app-state", state
 
-# persist the nested object
-Storage.set "app-state", state
-
-# retrieve and instantiate the object
-loadedState = Storage.get "app-state"
+loaded = store.get "app-state"
+loaded.favorites.push 99
+# stored value remains [ 1, 2, 3 ]
 ```
 
-1. Define or fetch the complex data structure you wish to store.
-2. Provide the key and the data structure directly to the `Storage.set` method. The module translates the object into a valid JSON string automatically.
-3. Call the `Storage.get` method to retrieve the information. The module automatically parses the string back into a functional JavaScript object.
-
-## Conditionally Purging Storage Keys
-
-This guide explains how to verify the existence of a key before safely removing it from the storage environment.
-
-Attempting to interact with non-existent data can occasionally lead to unexpected behaviors. By evaluating the storage state beforehand, developers ensure their removal logic executes predictably. Creators can also utilize implicit deletion by passing empty values directly to the setter method.
+## Conditionally Purging and Clearing Storage Keys
 
 ```coffeescript
 import Storage from "@dashkite/storage"
 
-# evaluate whether the targeted key exists
 if Storage.has "temporary-data"
-  # purge the data explicitly
   Storage.remove "temporary-data"
 
-# alternatively, purge data implicitly
+# implicit deletion via null or undefined
 Storage.set "session-id", null
+
+# remove all keys
+Storage.clear()
 ```
 
-1. Evaluate whether the targeted key currently exists using the `Storage.has` method.
-2. If the method returns true, call `Storage.remove` with the specific key to clear the data.
-3. Alternatively, invoke the `Storage.set` method and pass `null` or `undefined` as the value to implicitly trigger the deletion process.
+## Persisting Credentials or State on Disk in Node.js
+
+Use `@dashkite/storage/file` for Node.js CLI or server workflows that need synchronous read/write operations backed by durable atomic JSON files with restrictive `0o700` / `0o600` permissions.
+
+```coffeescript
+import Path from "node:path"
+import os from "node:os"
+import { openFileStorage } from "@dashkite/storage/file"
+
+credentialsPath = Path.join os.homedir(), ".kite", "credentials.json"
+store = await openFileStorage { path: credentialsPath }
+
+store.set "session", { identity: "alice@acme.org" }
+await store.flush()
+```
+
+1. Open the store with `await openFileStorage { path }` so existing state is loaded and validated before synchronous operations run.
+2. Perform synchronous `get`, `has`, `set`, `remove`, `clear`, and `keys` calls.
+3. Call `await store.flush()` before exiting the process to ensure all queued atomic writes have completed on disk.
+4. Call `await store.reload()` when refreshing state after external disk updates.

@@ -1,34 +1,84 @@
+import { createMemoryStorage } from "./memory"
 
-globalThis.localStorage ?= do ->
+normalizeKey = ( key ) ->
+  if typeof key == "string" then key else String key
 
-  store = {}
+serializeValue = ( key, value ) ->
+  serialized = JSON.stringify value
+  if !serialized?
+    throw new TypeError "Value for key '#{ key }' is not JSON-serializable"
+  serialized
 
-  key: ( n ) -> ( Object.keys store )[ n ]
+getDefaultBacking = ->
+  try
+    globalThis?.localStorage
+  catch
+    null
 
-  getItem: ( key ) -> store[ key ]
+isWebStorage = ( backing ) ->
+  try
+    ( backing? ) &&
+      ( typeof backing.getItem == "function" ) &&
+      ( typeof backing.setItem == "function" ) &&
+      ( typeof backing.removeItem == "function" )
+  catch
+    false
 
-  setItem: ( key, value ) -> store[ key ] = value
+readWebKeys = ( backing ) ->
+  if ( typeof backing.length == "number" ) &&
+      ( typeof backing.key == "function" )
+    result = []
+    index = 0
+    while index < backing.length
+      key = backing.key index
+      if key? then result.push key
+      index += 1
+    result
+  else if typeof backing.keys == "function"
+    Array.from backing.keys()
+  else
+    []
 
-  removeItem: ( key ) -> delete store[ key ]
+createWebStorage = ( backing = getDefaultBacking() ) ->
+  if !( isWebStorage backing )
+    createMemoryStorage()
+  else
+    get = ( key ) ->
+      item = backing.getItem ( normalizeKey key )
+      if item? then JSON.parse item else null
 
-  clear: -> store = {}
+    has = ( key ) ->
+      ( backing.getItem ( normalizeKey key ))?
 
-Storage =
+    set = ( key, value ) ->
+      normalized = normalizeKey key
+      if value?
+        backing.setItem normalized, ( serializeValue normalized, value )
+      else
+        backing.removeItem normalized
+      undefined
 
-  get: ( key ) ->
-    if ( item = localStorage.getItem key )?
-      JSON.parse item
-    else null
+    remove = ( key ) ->
+      backing.removeItem ( normalizeKey key )
+      undefined
 
-  has: ( key ) -> ( Storage.get key  )?
+    keys = ->
+      readWebKeys backing
 
-  set: ( key, value ) ->
-    if value?
-      localStorage.setItem key, JSON.stringify value
-    else
-      localStorage.removeItem key
+    clear = ->
+      if typeof backing.clear == "function"
+        backing.clear()
+      else
+        for key in keys()
+          backing.removeItem key
+      undefined
 
-  remove: ( key ) ->
-    localStorage.removeItem key
+    { get, has, set, remove, clear, keys }
+
+Storage = createWebStorage()
 
 export default Storage
+export {
+  createMemoryStorage
+  createWebStorage
+}

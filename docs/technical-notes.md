@@ -1,17 +1,24 @@
 # Technical Notes
 
-### Environment Fallback
+## Browser Isolation and Conditional Exports
 
-The Storage module features a resilient fallback mechanism. If the global `localStorage` object is unavailable (for example, when running in a Node.js server-side environment), the module automatically instantiates a transparent, in-memory mock store. This guarantees that calling code can safely interact with the storage API across different runtime environments without generating errors.
+The root (`.`) and `./memory` exports contain zero `node:*` imports so browser bundles and import maps never pull in Node.js filesystem modules. The file-backed adapter is exposed exclusively under the `./file` Node-only conditional export:
 
-### JSON Serialization
+- `.` -> `browser`: `./build/browser/src/index.js`, `node`: `./build/node/src/index.js`
+- `./memory` -> `browser`: `./build/browser/src/memory.js`, `node`: `./build/node/src/memory.js`
+- `./file` -> `node`: `./build/node/src/file.js`
 
-All values passed to `Storage.set` are automatically serialized using `JSON.stringify`. Conversely, any value retrieved via `Storage.get` is automatically parsed using `JSON.parse`. This process abstract away the manual handling of JSON conversions. It is critical to ensure that the data structures you attempt to store are JSON-serializable to avoid runtime serialization failures.
+## Environment Fallback and Defensive Cloning
 
-### The Web Storage API
+When `globalThis.localStorage` is absent or incomplete, `createWebStorage()` delegates cleanly to `createMemoryStorage()` without mutating `globalThis.localStorage`.
 
-The underlying mechanism for this module is the `localStorage` property of the Web Storage API, which provides mechanisms by which browsers can store key-value pairs in a much more intuitive fashion than using cookies. Data saved within `localStorage` has no expiration time, meaning the data persists even after the developer closes the browser window. 
+Both `createMemoryStorage` and `createWebStorage` serialize values with `JSON.stringify` on `set` and deserialize with `JSON.parse` on `get`. Non-JSON-serializable values (such as functions or symbols) fail fast with a `TypeError`, and every `get` returns an isolated clone.
 
-The Storage module interacts with `localStorage` to save and retrieve strings. Because `localStorage` natively supports only string values, our module automatically handles the `JSON.stringify` and `JSON.parse` operations on your behalf, bridging the gap between raw string storage and rich JavaScript objects.
+## Atomic Persistence and Permissions in `FileStorage`
 
-For a deeper dive into the technical capabilities, quotas, and security considerations of the Web Storage API, refer to the [MDN Web Docs on `Window.localStorage`](https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage).
+`FileStorage` bridges the synchronous `{ get, has, set, remove, clear, keys }` contract with asynchronous `node:fs/promises` I/O (zero `*Sync` calls):
+
+1. `openFileStorage` / `load()` reads the target file asynchronously. `ENOENT` or whitespace-only content initializes an empty store; invalid JSON or non-plain-object JSON throws an `Error`.
+2. Mutations update the in-memory `Map` synchronously and enqueue a serialized JSON snapshot on an internal promise queue.
+3. Each queued write ensures the parent directory exists (`mkdir` with `recursive: true`), applies `chmod 0o700` to non-shared parent directories (skipping system roots such as `/`, `/tmp`, `/var/tmp`, `os.tmpdir()`, and `os.homedir()`), writes a unique temporary file (`${path}.tmp-${pid}-${seq}`) with `mode: 0o600`, `chmod`s the temp file to `0o600`, atomically `rename`s it onto `path`, and enforces `chmod 0o600` on `path`.
+4. `flush()` drains pending writes and rethrows any recorded write error without leaving unhandled rejections. `reload()` awaits `flush()` and reloads from disk.

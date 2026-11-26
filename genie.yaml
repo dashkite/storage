@@ -1,0 +1,7 @@
+coffee:
+  targets:
+    - node
+    - browser
+
+audit:
+  autonomous: true
